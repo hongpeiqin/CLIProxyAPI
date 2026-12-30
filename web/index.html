@@ -33,8 +33,13 @@
         </div>
       </header>
       <div role="status" id="notice" hidden></div>
-      <section id="gate">
-        <h2>连接本机号池</h2>
+      <section id="pending" role="status">
+        <p id="progress">正在连接 CPA…</p>
+        <button type="button" id="retry" hidden>重新连接</button>
+        <button type="button" id="legacy" hidden>使用旧版面板手动连接</button>
+      </section>
+      <section id="gate" hidden>
+        <h2>旧版面板手动连接</h2>
         <p>使用这台 CPA 的管理凭据验证。只在当前页面使用，关闭后清除。</p>
         <form id="access">
           <label for="accessInput">CPA 管理凭据</label

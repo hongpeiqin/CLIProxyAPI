@@ -334,3 +334,13 @@ footer {
     padding: 10px;
   }
 }
+
+#pending {
+  margin: 12vh auto 0;
+  padding: 28px 0;
+  text-align: center;
+  color: var(--muted);
+}
+#pending button {
+  margin: 16px 4px 0;
+}

@@ -1,6 +1,12 @@
 # Muse 账号管理 · CPA 插件
 
-在拥有号池的机器安装一次。用标准 CPA 面板的「Muse 账号」菜单管理专用账号，也可以收藏当前 CPA 的 `/v0/resource/plugins/muse-pool/open`。直达页只需一次管理验证，嵌入面板时需在插件页单独验证。页面关闭或闲置 30 分钟会锁定。尽量从本机回环地址打开，跨网络使用受保护的 HTTPS 或可信隧道。
+登录 CPA 后点侧栏「Muse 账号」，或在同一地址打开 `/management.html#/plugin-pages/muse-pool/0`。旧的 `/v0/resource/plugins/muse-pool/open` 会跳到这个页面。已登录的面板代发当前插件的管理操作。退出 CPA、切换服务器或离开页面时关闭连接。首次登录、未恢复会话的新标签页和不同来源的地址仍需登录 CPA。只有添加或重登账号时才需要登录 Muse。优先使用本机回环地址，跨网络使用受保护的 HTTPS 或可信隧道。
+
+## 复用 CPA 登录
+
+安装包中的 `panel/management.html` 与 v1.1.0 插件配套，基于 CPAMC v1.29.9。[面板源码](https://github.com/hongpeiqin/Cli-Proxy-API-Management-Center/tree/plugin/muse-session) 只增加了针对同源 Muse 页面的连接和测试。在复用模式下，登录信息由原 CPA 客户端处理。插件页只传递规定的七种操作和对应结果，无法通过此连接指定其他接口或请求头。新版本面板上线后请刷新旧标签页。
+
+在目标机把安装包里的 `panel` 放到稳定目录，按下方示例合并 Compose 挂载、环境设置和 CPA 配置。仅在需要保留定制面板时关闭面板自动覆盖。独立更新后端不影响只读面板，更新面板时应合并会话支持后单独测试和替换。若只装 .so 并使用未适配的标准面板，页面仍保留手动连接选项。
 
 ## 使用
 
@@ -11,7 +17,7 @@
 
 ## 安装包和适用环境
 
-`muse-pool-v1.0.0.so` 是 CPA 原生管理插件，采用 C ABI v1、注册协议 6，内嵌亮色管理页和 noVNC。已在 CPA v8.1.11、标准插件面板、Apple Silicon 的 Docker Desktop Linux ARM64 容器上验证。这个文件由容器加载，不能直接在 macOS 进程加载。插件不接管模型请求。
+`muse-pool-v1.1.0.so` 是 CPA 原生管理插件，采用 C ABI v1、注册协议 6，内嵌亮色管理页和 noVNC。已在 CPA v8.1.11、标准插件面板及配套面板、Apple Silicon 的 Docker Desktop Linux ARM64 容器上验证。这个文件由容器加载，不能直接在 macOS 进程加载。插件不接管模型请求。
 
 主机还需要可用的本机 Muse2API 号池、受限连接和临时登录镜像。只安装插件不会创建账号、迁移授权或安装模型服务。安装包不包含任何设备连接文件。以下命令在解压目录执行，示例中的目录和容器名应对应目标设备。
 
@@ -23,14 +29,19 @@
 ```yaml
 services:
   cpa:
+    environment:
+      MANAGEMENT_STATIC_PATH: /opt/muse-panel
     volumes:
       - ./plugins:/CLIProxyAPI/plugins
       - ${HOME}/.local/libexec/cpa-muse-pool/plugin:/opt/cpa-muse:ro
+      - ./panel:/opt/muse-panel:ro
 ```
 
 3. 检查插件目录中其他文件的来源。将以下字段合并到 CPA v8 配置，保留已有插件设置，避免重复顶层字段。已有的非默认插件路径请使用原路径并按实际目录手动放入 .so。
 
 ```yaml
+management:
+  disable-auto-update-panel: true
 plugins:
   enabled: true
   dir: /CLIProxyAPI/plugins
@@ -77,7 +88,7 @@ grep -Fqx -f "$rule" "$file" || { printf '\n' >> "$file" && cat "$rule" >> "$fil
 ## 停用、卸载和回滚
 
 - 临时关闭管理页，在 CPA 的「插件 → 已安装」中停用 `muse-pool`，保留其他插件和模型渠道。
-- 卸载时先停止目标 CPA 项目。在原安装包目录执行 `/usr/bin/python3 -I -B install.py remove "$CPA_DIR"`。只会移除与包内文件完全相同的版本。移除对应配置和只读挂载，恢复之前的全局开关，重新启动并检查原有渠道。
+- 卸载时先停止目标 CPA 项目。在原安装包目录执行 `/usr/bin/python3 -I -B install.py remove "$CPA_DIR"`。只会移除与包内文件完全相同的版本。若同时回退面板，恢复原面板路径和自动更新设置。移除对应配置和只读挂载，恢复之前的全局开关，重新启动并检查原有渠道。
 - 永久撤销连接时，从本机授权文件中仅移除这台机器生成的那一条限定规则。卸载不清空号池。需要回滚时先停服，恢复升级前的插件文件和对应配置，保留最新账号和任务数据。
 - 升级 CPA 时先用隔离实例验证插件协议、菜单、未授权请求、列表、登录画面和禁用测试。插件与生成服务的更新相互独立。已有自动查额和浏览器回收由生成端提供，`bridge/prepare_runtime.py` 与 `bridge/cpa_quota.py` 是可选的特定版本适配代码，安装程序不会改写上游服务。
 
@@ -86,8 +97,11 @@ grep -Fqx -f "$rule" "$file" || { printf '\n' >> "$file" && cat "$rule" >> "$fil
 ```sh
 go mod vendor
 go test -race ./...
+node --test checks/test_session.mjs
 /usr/bin/python3 -I -B -m unittest discover -s checks
 docker build --platform linux/arm64 --output type=local,dest=dist .
 ```
+
+配套面板需要在对应的面板分支运行 `bun install --frozen-lockfile` 和 `bun run verify`，将 `dist/index.html` 另存为 `panel/management.html`。
 
 原生入口由 CLIProxyAPI 的管理插件示例改写。第三方许可见 LICENSE 系列文件和 `web/novnc/LICENSE.debian`。noVNC 的可读源码随包提供。

@@ -1,3 +1,4 @@
+import { acceptPanel, usePanel } from "./session.js";
 import { DisplayChannel } from "./channel.js";
 const $ = (id) => document.getElementById(id);
 const path = "/v0/management/plugins/muse-pool/";
@@ -7,6 +8,8 @@ const fresh = () =>
   ).join("");
 let client = fresh(),
   access = "",
+  session,
+  fallback,
   pool,
   busy = false,
   active = "",
@@ -83,8 +86,12 @@ function touch() {
 for (const name of ["pointerdown", "keydown"])
   document.addEventListener(name, touch, true);
 function lock(text = "") {
+  clearTimeout(fallback);
+  const embedded = !!session;
   generation++;
   closeView();
+  session?.close();
+  session = null;
   access = "";
   client = fresh();
   clearTimeout(timer);
@@ -98,7 +105,13 @@ function lock(text = "") {
   for (const id of ["login", "remove"]) $(id).close();
   for (const id of ["rows", "summary", "screen"]) $(id).replaceChildren();
   $("bar").hidden = $("console").hidden = true;
-  $("gate").hidden = false;
+  $("gate").hidden = embedded;
+  $("pending").hidden = !embedded;
+  if (embedded) {
+    $("progress").textContent = "请在 CPA 重新登录后打开 Muse。";
+    $("retry").hidden = false;
+    $("legacy").hidden = true;
+  }
   $("accessInput").value = "";
   $("unlock").disabled = false;
   $("stamp").textContent = "CPA 管理插件";
@@ -106,9 +119,7 @@ function lock(text = "") {
   notice(text);
 }
 window.addEventListener("pagehide", () => lock());
-async function call(op, data = {}, display = "") {
-  if (!access) throw Error("请先连接 CPA。");
-  const epoch = generation;
+async function standalone(op, data, display) {
   const raw = data instanceof Uint8Array;
   const headers = {
     "Content-Type": raw ? "application/octet-stream" : "application/json",
@@ -116,7 +127,7 @@ async function call(op, data = {}, display = "") {
     "X-Muse-Window": client,
   };
   if (display) headers["X-Muse-View"] = display;
-  const res = await fetch(path + op, {
+  return fetch(path + op, {
     method: "POST",
     redirect: "error",
     credentials: "omit",
@@ -125,6 +136,13 @@ async function call(op, data = {}, display = "") {
     body: raw ? data : JSON.stringify(data),
     signal: AbortSignal.timeout(op === "change" ? 119000 : 40000),
   });
+}
+async function call(op, data = {}, display = "") {
+  if (!session && !access) throw Error("请先连接 CPA。");
+  const epoch = generation;
+  const res = session
+    ? await session.request(op, client, display, data)
+    : await standalone(op, data, display);
   if (epoch !== generation) throw Error("页面已锁定。");
   if (res.status === 401) {
     lock("管理验证未通过，请检查后再试。");
@@ -142,7 +160,9 @@ async function call(op, data = {}, display = "") {
         503: "暂时无法读取本机号池。",
       }[res.status] || messages.failed,
     );
-  return op === "read" ? res.arrayBuffer() : res.json();
+  const result = await (op === "read" ? res.arrayBuffer() : res.json());
+  if (epoch !== generation) throw Error("页面已锁定。");
+  return result;
 }
 function actionButton(text, callback, disabled, cls) {
   const b = el("button", text, cls);
@@ -176,7 +196,8 @@ function render() {
     : "—";
   const count = (x) =>
     "已读 " + x.length + " / " + eligible.length + " 个有效账号";
-  $("stamp").textContent = "本机号池 · " + stamp(pool.asOf) + " 更新";
+  $("stamp").textContent =
+    location.hostname + " · " + stamp(pool.asOf) + " 更新";
   $("add").disabled = busy || !available;
   $("refresh").disabled = busy;
   $("summary").replaceChildren(
@@ -281,7 +302,7 @@ async function status() {
 }
 function schedule() {
   clearTimeout(timer);
-  if (!access || !pool) return;
+  if ((!session && !access) || !pool) return;
   const verifying = Object.keys(jobs).some(pending);
   if (
     !verifying &&
@@ -324,6 +345,8 @@ async function refresh(withRooms = true) {
     if (refreshCount) refreshCount--;
   }
   if (!pool) return;
+  $("pending").hidden = true;
+  $("lock").hidden = !!session;
   $("gate").hidden = true;
   $("console").hidden = $("bar").hidden = false;
 }
@@ -480,9 +503,53 @@ $("confirm").onclick = () =>
     notice("授权已提交，验证通过后将显示为可用。");
   });
 $("home").onclick = () => operate(() => windowAction("home"));
+const panelPage = "/management.html#/plugin-pages/muse-pool/0";
+function reconnect() {
+  if (session) {
+    $("retry").hidden = true;
+    $("progress").textContent = "正在读取账号…";
+    operate(() => refresh()).then(() => {
+      if (!pool && session) {
+        $("progress").textContent = "暂时无法读取号池。";
+        $("retry").hidden = false;
+      }
+    });
+  } else {
+    window.parent.location.reload();
+  }
+}
+$("retry").onclick = reconnect;
+$("legacy").onclick = () => {
+  if (session) return;
+  $("pending").hidden = true;
+  $("gate").hidden = false;
+  $("accessInput").focus();
+};
+if (window.parent === window) {
+  location.replace(panelPage);
+} else {
+  fallback = setTimeout(() => {
+    if (session || access) return;
+    $("progress").textContent = "还没收到 CPA 登录状态。请刷新面板后重试。";
+    $("retry").textContent = "刷新 CPA";
+    $("retry").hidden = false;
+    $("legacy").hidden = false;
+  }, 3000);
+  window.addEventListener("message", (event) => {
+    if (!acceptPanel(event, window) || session || access) return;
+    clearTimeout(fallback);
+    $("accessInput").value = "";
+    $("gate").hidden = true;
+    $("legacy").hidden = true;
+    $("pending").hidden = false;
+    $("retry").textContent = "重新连接";
+    session = usePanel(event.ports[0], () => lock("CPA 登录已失效。"));
+    reconnect();
+  });
+}
 $("access").onsubmit = (e) => {
   e.preventDefault();
-  if (busy) return;
+  if (busy || session || $("gate").hidden) return;
   access = $("accessInput").value.trim();
   $("accessInput").value = "";
   if (!access) {
