@@ -42,9 +42,14 @@ func (m *museManager) portalRoutes(v8 *gin.RouterGroup, engine *gin.Engine, avai
 	engine.POST(portalPrefix+"*resource", available, p.serve)
 }
 
+// The protocol multiplexer also exposes a zero-valued TLS state on plaintext sockets.
+func portalTLS(r *http.Request) bool {
+	return r.TLS != nil && r.TLS.HandshakeComplete
+}
+
 func samePortalOrigin(r *http.Request) bool {
 	scheme := "http"
-	if r.TLS != nil {
+	if portalTLS(r) {
 		scheme = "https"
 	}
 	return r.Host != "" && r.Header.Get("Origin") == scheme+"://"+r.Host
@@ -79,13 +84,13 @@ func (p *musePortal) grant(c *gin.Context) {
 	}
 	p.sessions[id] = now.Add(30 * time.Minute)
 	p.mu.Unlock()
-	http.SetCookie(c.Writer, &http.Cookie{Name: portalCookie, Value: id, Path: "/muse-login/", HttpOnly: true, Secure: c.Request.TLS != nil, SameSite: http.SameSiteStrictMode, MaxAge: 1800})
+	http.SetCookie(c.Writer, &http.Cookie{Name: portalCookie, Value: id, Path: "/muse-login/", HttpOnly: true, Secure: portalTLS(c.Request), SameSite: http.SameSiteStrictMode, MaxAge: 1800})
 	c.Header("Cache-Control", "no-store")
 	c.JSON(200, gin.H{"ok": true})
 }
 
 func (p *musePortal) revoke(c *gin.Context) {
-	http.SetCookie(c.Writer, &http.Cookie{Name: portalCookie, Path: portalPrefix, HttpOnly: true, Secure: c.Request.TLS != nil, SameSite: http.SameSiteStrictMode, MaxAge: -1})
+	http.SetCookie(c.Writer, &http.Cookie{Name: portalCookie, Path: portalPrefix, HttpOnly: true, Secure: portalTLS(c.Request), SameSite: http.SameSiteStrictMode, MaxAge: -1})
 	c.Status(204)
 }
 
@@ -196,7 +201,7 @@ func (p *musePortal) serve(c *gin.Context) {
 					v.HttpOnly = true
 					v.SameSite = http.SameSiteStrictMode
 					v.MaxAge = 1800
-					v.Secure = c.Request.TLS != nil
+					v.Secure = portalTLS(c.Request)
 					resp.Header.Add("Set-Cookie", v.String())
 				}
 			}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/tls"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -228,5 +229,26 @@ func TestMusePortalGuard(t *testing.T) {
 		if w.Code < 400 {
 			t.Fatal("unlisted asset served")
 		}
+	}
+}
+
+func TestMuseMuxOrigin(t *testing.T) {
+	r := httptest.NewRequest("POST", "http://pool/muse-login/api/status", nil)
+	r.TLS = &tls.ConnectionState{}
+	r.Header.Set("Origin", "http://pool")
+	if !samePortalOrigin(r) || portalTLS(r) {
+		t.Fatal("plain mux connection mistaken for TLS")
+	}
+	r.TLS.HandshakeComplete = true
+	if samePortalOrigin(r) || !portalTLS(r) {
+		t.Fatal("plaintext origin accepted on TLS")
+	}
+	r.Header.Set("Origin", "https://pool")
+	if !samePortalOrigin(r) {
+		t.Fatal("TLS origin rejected")
+	}
+	r.Header.Set("Origin", "https://other")
+	if samePortalOrigin(r) {
+		t.Fatal("foreign origin accepted")
 	}
 }
