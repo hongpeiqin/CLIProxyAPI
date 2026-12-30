@@ -51,6 +51,16 @@ class Management(unittest.TestCase):
         self.a.pop('quota')
         self.assertIsNone(self.run_action('list')['accounts'][0]['used'])
 
+    def test_balance(self):
+        self.a['quota'].update(extra_left='1B tokens left',extra_used_pct=0)
+        row=self.run_action('list')['accounts'][0]
+        self.assertEqual((row['extraLeft'],row['extraUsed']),(10**9,0))
+        self.assertEqual(api.extra_balance('0 tokens left'),0)
+        self.assertEqual(api.extra_balance('1.5M tokens left'),1500000)
+        self.assertEqual(api.extra_balance('剩余 12万'),120000)
+        for value in ['unrelated text','1M arbitrary','1e+40',None,-1]:
+            self.assertIsNone(api.extra_balance(value))
+
     def test_removal(self):
         rev=api.revision(self.a)
         with self.assertRaises(ValueError):self.run_action('remove Muse-01')

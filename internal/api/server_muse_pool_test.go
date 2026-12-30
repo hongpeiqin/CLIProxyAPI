@@ -252,3 +252,23 @@ func TestMuseMuxOrigin(t *testing.T) {
 		t.Fatal("foreign origin accepted")
 	}
 }
+
+func TestMuseLocalScope(t *testing.T) {
+	for _, bad := range []string{"javascript:alert(1)", "//foo", "https://bad.example/other", "http://u@demo.example", "https://example.test?a=b"} {
+		if museUpstream(bad) != "" {
+			t.Fatal("accepted invalid origin")
+		}
+	}
+	if museUpstream("https://demo.example:443/") != "https://demo.example:443/management.html#/muse" {
+		t.Fatal("bad navigation")
+	}
+	t.Setenv("CPA_MUSE_DEVICE", "Local")
+	t.Setenv("CPA_MUSE_UPSTREAM", "")
+	m := &museManager{mode: "socket", run: func(_ context.Context, action string) ([]byte, error) {
+		return []byte(strings.Replace(poolFixture, `"live":true`, `"live":true,"device":"untrusted","upstream":"https://unknown.test"`, 1)), nil
+	}}
+	w := museRequest(museTestRouter(m), "GET", "", true)
+	if w.Code != 200 || strings.Contains(w.Body.String(), "unknown.test") || !strings.Contains(w.Body.String(), `"device":"Local"`) {
+		t.Fatal("invalid source")
+	}
+}

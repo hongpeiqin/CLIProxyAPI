@@ -4,13 +4,16 @@ import (
 	"context"
 	_ "embed"
 	"errors"
+	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/MoeForge/moego/json"
 	"github.com/MoeForge/moego/regexp"
@@ -28,20 +31,24 @@ var errMuse = errors.New("Muse pool unavailable")
 
 // Keep the projection typed. No upstream messages, browser data or user-provided labels.
 type museRow struct {
-	Revision string   `json:"revision,omitempty"`
-	Label    string   `json:"label"`
-	State    string   `json:"state"`
-	Enabled  bool     `json:"enabled"`
-	Verified bool     `json:"verified"`
-	Day      int      `json:"day"`
-	Used     *float64 `json:"used"`
-	Checked  *int64   `json:"checked"`
-	Reset    string   `json:"reset"`
-	Until    *int64   `json:"until"`
-	Reason   string   `json:"reason"`
+	ExtraLeft *int64   `json:"extraLeft"`
+	ExtraUsed *float64 `json:"extraUsed"`
+	Revision  string   `json:"revision,omitempty"`
+	Label     string   `json:"label"`
+	State     string   `json:"state"`
+	Enabled   bool     `json:"enabled"`
+	Verified  bool     `json:"verified"`
+	Day       int      `json:"day"`
+	Used      *float64 `json:"used"`
+	Checked   *int64   `json:"checked"`
+	Reset     string   `json:"reset"`
+	Until     *int64   `json:"until"`
+	Reason    string   `json:"reason"`
 }
 
 type musePool struct {
+	Device   string    `json:"device,omitempty"`
+	Upstream string    `json:"upstream,omitempty"`
 	AsOf     int64     `json:"asOf"`
 	Capacity int       `json:"capacity"`
 	Running  int       `json:"running"`
@@ -58,6 +65,9 @@ func (p *musePool) valid() bool {
 	seen := map[string]bool{}
 	for _, a := range p.Accounts {
 		if (a.Revision != "" && !museRevision.MatchString(a.Revision)) || !museName.MatchString(a.Label) || seen[a.Label] || a.Day < 0 || (a.Used != nil && (*a.Used < 0 || *a.Used > 100)) || (a.Reset != "" && !museDate.MatchString(a.Reset)) {
+			return false
+		}
+		if (a.ExtraLeft != nil && (*a.ExtraLeft < 0 || *a.ExtraLeft > 100000000000000)) || (a.ExtraUsed != nil && (*a.ExtraUsed < 0 || *a.ExtraUsed > 100)) {
 			return false
 		}
 		seen[a.Label] = true
@@ -104,6 +114,8 @@ func museSettings() *museManager {
 			cmd.Stdin = strings.NewReader(museAdapter)
 			return cmd.Output()
 		}
+	case "socket":
+		m.run = m.socketAction
 	case "restricted":
 		m.run = m.restricted
 	default:
@@ -169,6 +181,37 @@ func (m *museManager) connect(ctx context.Context) (*ssh.Client, error) {
 	return ssh.NewClient(cc, ch, rq), nil
 }
 
+const museSocketDir = "/run/cpa-muse"
+
+func (m *museManager) socketAction(ctx context.Context, action string) ([]byte, error) {
+	// No browser or application process is needed when there are no local accounts.
+	if action == "list" {
+		if _, err := os.Stat(filepath.Join(museSocketDir, "empty")); err == nil {
+			return json.Marshal(musePool{AsOf: time.Now().Unix(), Accounts: []museRow{}, Live: true})
+		}
+	}
+	conn, err := (&net.Dialer{}).DialContext(ctx, "unix", filepath.Join(museSocketDir, "command.sock"))
+	if err != nil {
+		return nil, errMuse
+	}
+	defer conn.Close()
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	defer stop()
+	_ = conn.SetDeadline(time.Now().Add(115 * time.Second))
+	if _, err = io.WriteString(conn, action+"\n"); err != nil {
+		return nil, errMuse
+	}
+	return io.ReadAll(io.LimitReader(conn, 128*1024+1))
+}
+
+func museUpstream(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Path != "" && u.Path != "/") {
+		return ""
+	}
+	return u.Scheme + "://" + u.Host + "/management.html#/muse"
+}
+
 func (m *museManager) restricted(ctx context.Context, action string) ([]byte, error) {
 	client, err := m.connect(ctx)
 	if err != nil {
@@ -228,6 +271,11 @@ func (m *museManager) handle(c *gin.Context) {
 		return
 	}
 	pool.Live = m.mode != "snapshot"
+	pool.Device = ""
+	if name := os.Getenv("CPA_MUSE_DEVICE"); regexp.MustCompile("^[A-Za-z0-9 ._-]{1,32}$").MatchString(name) {
+		pool.Device = name
+	}
+	pool.Upstream = museUpstream(os.Getenv("CPA_MUSE_UPSTREAM"))
 	c.JSON(http.StatusOK, pool)
 }
 

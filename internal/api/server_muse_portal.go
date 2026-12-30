@@ -32,7 +32,7 @@ type musePortal struct {
 }
 
 func (m *museManager) portalRoutes(v8 *gin.RouterGroup, engine *gin.Engine, available gin.HandlerFunc) {
-	if m == nil || m.mode != "restricted" || os.Getenv("CPA_MUSE_LOGIN") != "1" {
+	if m == nil || (m.mode != "restricted" && m.mode != "socket") || os.Getenv("CPA_MUSE_LOGIN") != "1" {
 		return
 	}
 	p := &musePortal{pool: m, sessions: make(map[string]time.Time)}
@@ -97,6 +97,9 @@ func (p *musePortal) revoke(c *gin.Context) {
 // A single request uses a single forced SSH command. It can only reach the
 // private login socket, never a user-supplied network destination.
 func (p *musePortal) dial(ctx context.Context, _, _ string) (net.Conn, error) {
+	if p.pool.mode == "socket" {
+		return (&net.Dialer{}).DialContext(ctx, "unix", filepath.Join(museSocketDir, "portal.sock"))
+	}
 	client, err := p.pool.connect(ctx)
 	if err != nil {
 		return nil, errMuse

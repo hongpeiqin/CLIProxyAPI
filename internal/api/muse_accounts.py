@@ -33,6 +33,9 @@ def api(method, path, body=None):
 
 
 def capacity():
+    n = os.environ.get('MUSE_LOCAL_SLOTS','')
+    if n.isdigit() and 0 < int(n) <= 128:
+        return int(n)
     env = dict(os.environ, PATH="/opt/homebrew/bin:/usr/local/bin:"+str(Path.home()/".docker/bin")+
                ":/Applications/Docker.app/Contents/Resources/bin:/usr/bin:/bin")
     try:
@@ -94,6 +97,17 @@ def revision(record):
     return hashlib.sha256(json.dumps(value).encode()).hexdigest()[:16]
 
 
+def extra_balance(value):
+    if not isinstance(value, str) or len(value)>60:
+        return None
+    match=re.fullmatch(r'(?:剩[余餘]\s*)?([0-9]{1,12}(?:\.[0-9]{1,4})?)\s*([KMB千萬万亿億]?)\s*(?:tokens?(?:\s+(?:left|remaining))?|代[币幣]|令牌|符元)?',value.strip(),re.I)
+    if not match:
+        return None
+    scale={'':1,'K':1000,'M':10**6,'B':10**9,'千':1000,'万':10**4,'萬':10**4,'亿':10**8,'億':10**8}
+    n=round(float(match[1])*scale[match[2].upper()])
+    return n if 0 <= n <= 10**14 else None
+
+
 def summarize(data,tasks,limit,now):
     busy={t.get('account') for t in tasks if t['status']=='processing'}
     rows=[]
@@ -101,6 +115,7 @@ def summarize(data,tasks,limit,now):
         a=items[0]
         q=a.get('quota') or {}
         pct=q.get('weekly_used_pct')
+        extra=q.get('extra_used_pct')
         checked=count(q.get('checked_at'))
         until=count(a.get('video_cooldown_until'))
         enabled=bool(a.get('enabled', True))
@@ -113,7 +128,8 @@ def summarize(data,tasks,limit,now):
         elif a['id'] in busy: state='busy'
         else: state='ready'
         rows.append(dict(label=label,state=state,enabled=enabled,verified=ok,revision=revision(a),
-                         day=count(a.get('video_24h_count')),
+                         day=count(a.get('video_24h_count')),extraLeft=extra_balance(q.get('extra_left')),
+                         extraUsed=extra if type(extra) in (int,float) and 0<=extra<=100 else None,
                          used=pct if type(pct) in (float,int) and 0<=pct<=100 else None,
                          checked=checked or None,reset=reset_day(q.get('weekly_reset'),checked),
                          until=until if until>now else None,reason=cooled(a.get('video_cooldown_reason'))))
