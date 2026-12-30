@@ -2,6 +2,9 @@ package api
 
 import (
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -10,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
+	"golang.org/x/crypto/ssh"
 )
 
 const poolFixture = `{"asOf":20,"capacity":2,"running":1,"queued":8,"live":true,"internal":"unlisted","accounts":[{"label":"Muse-01","state":"ready","enabled":true,"verified":true,"day":1,"used":0,"reason":"other","internal":"unlisted"}]}`
@@ -115,5 +119,32 @@ func TestMuseBadResponse(t *testing.T) {
 		if w.Code != 502 || strings.Contains(w.Body.String(), "private") || strings.Contains(w.Body.String(), "internal") {
 			t.Error("malformed response exposed")
 		}
+	}
+}
+
+func TestMusePinNegotiation(t *testing.T) {
+	_, private, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal("fixture generation failed")
+	}
+	signer, err := ssh.NewSignerFromKey(private)
+	if err != nil {
+		t.Fatal("fixture signer failed")
+	}
+	public, _, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal("fixture generation failed")
+	}
+	pinned, err := ssh.NewPublicKey(public)
+	if err != nil {
+		t.Fatal("fixture host failed")
+	}
+	cfg := museSSHConfig("test", pinned, signer)
+	if len(cfg.HostKeyAlgorithms) != 1 || cfg.HostKeyAlgorithms[0] != ssh.KeyAlgoED25519 {
+		t.Fatal("unexpected host negotiation")
+	}
+	peer := &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 22}
+	if cfg.HostKeyCallback("pool", peer, pinned) != nil || cfg.HostKeyCallback("pool", peer, signer.PublicKey()) == nil {
+		t.Fatal("host verification failure")
 	}
 }

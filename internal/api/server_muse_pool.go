@@ -110,8 +110,23 @@ func museSettings() *museManager {
 	return m
 }
 
+// Request the algorithm of the pinned host key. An SSH server may advertise
+// several valid keys, while the management client trusts exactly one of them.
+func museSSHConfig(user string, host ssh.PublicKey, signer ssh.Signer) *ssh.ClientConfig {
+	algorithms := []string{host.Type()}
+	if host.Type() == ssh.KeyAlgoRSA {
+		algorithms = []string{ssh.KeyAlgoRSASHA512, ssh.KeyAlgoRSASHA256}
+	}
+	return &ssh.ClientConfig{
+		User:              user,
+		HostKeyCallback:   ssh.FixedHostKey(host),
+		HostKeyAlgorithms: algorithms,
+		Auth:              []ssh.AuthMethod{ssh.PublicKeys(signer)},
+	}
+}
+
 // In Docker only use a purpose-specific identity with a forced command on the pool host.
-// Pin the mini's host key. No agent, shell, interactive session or port forwarding.
+// Pin the host key. No agent, shell, interactive session or port forwarding.
 func (m *museManager) restricted(ctx context.Context, action string) ([]byte, error) {
 	identity, err := os.ReadFile(filepath.Join(m.dir, "identity"))
 	if err != nil {
@@ -133,7 +148,7 @@ func (m *museManager) restricted(ctx context.Context, action string) ([]byte, er
 	if user == "" {
 		return nil, errMuse
 	}
-	cfg := &ssh.ClientConfig{User: user, HostKeyCallback: ssh.FixedHostKey(host), Auth: []ssh.AuthMethod{ssh.PublicKeys(signer)}}
+	cfg := museSSHConfig(user, host, signer)
 	addr := os.Getenv("CPA_MUSE_ADDR")
 	if hostname, port, err := net.SplitHostPort(addr); err != nil || hostname == "" || port == "" {
 		return nil, errMuse
