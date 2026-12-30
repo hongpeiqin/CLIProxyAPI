@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Muse 账号 · CPA</title>
+    <link rel="stylesheet" href="./style.css" />
+    <script type="module" src="./app.js"></script>
+  </head>
+  <body>
+    <main>
+      <header>
+        <div class="brand">
+          <svg viewBox="0 0 40 40" aria-hidden="true">
+            <rect width="40" height="40" rx="12" fill="#2362dd" />
+            <path
+              d="M10 29V11l10 13 10-13v18"
+              fill="none"
+              stroke="#fff"
+              stroke-linejoin="round"
+              stroke-linecap="round"
+              stroke-width="3.3"
+            />
+          </svg>
+          <div>
+            <h1>Muse 账号</h1>
+            <div class="meta" id="stamp">CPA 管理插件</div>
+          </div>
+        </div>
+        <div id="bar" hidden>
+          <button id="lock">锁定</button><button id="refresh">刷新列表</button
+          ><button id="add" class="primary">＋ 添加账号</button>
+        </div>
+      </header>
+      <div role="status" id="notice" hidden></div>
+      <section id="gate">
+        <h2>连接本机号池</h2>
+        <p>使用这台 CPA 的管理凭据验证。只在当前页面使用，关闭后清除。</p>
+        <form id="access">
+          <label for="accessInput">CPA 管理凭据</label
+          ><input
+            id="accessInput"
+            type="password"
+            required
+            autocomplete="current-password"
+            maxlength="4096"
+            placeholder="与登录 CPA 时相同"
+          /><button id="unlock" class="primary">进入账号管理</button>
+        </form>
+        <p class="meta">Muse 专用账号请在进入后单独登录。</p>
+      </section>
+      <div id="console" hidden>
+        <section id="summary"></section>
+        <section class="table">
+          <div class="sectionhead">
+            <h2>专用账号</h2>
+            <span class="meta" id="work"></span>
+          </div>
+          <div id="rows"></div>
+        </section>
+        <p class="note">
+          周剩余按已读取的有效账号取平均，额外余额单独合计。近 24
+          小时只统计本号池成片。闲置 30
+          分钟后首次调用和成功出片后会尝试更新额度。
+        </p>
+      </div>
+    </main>
+    <dialog id="remove">
+      <h2 id="removeName">从号池移除</h2>
+      <p>
+        将停止给这个账号分配任务并删除已保存的授权。已有成片和 Muse
+        本人账号会保留。重新使用时需再次授权。
+      </p>
+      <footer>
+        <button id="keep">取消</button
+        ><button id="confirmRemove" class="danger">确认移除</button>
+      </footer>
+    </dialog>
+    <dialog id="login">
+      <div class="sectionhead">
+        <h2 id="loginName">登录专用账号</h2>
+        <button id="hide">收起</button>
+      </div>
+      <p class="note">
+        请核对登录网址。只登录专用账号，看到 Muse
+        聊天页后点「确认授权」。窗口最多保留 20 分钟。
+      </p>
+      <div id="view">
+        <div id="screen"></div>
+        <div id="waiting" role="status">正在启动独立浏览器…</div>
+      </div>
+      <div role="status" id="hint"></div>
+      <footer>
+        <button id="cancel">取消登录</button><button id="again">重新连接</button
+        ><button id="home">回到 Muse</button
+        ><button class="primary" id="confirm" disabled>确认授权</button>
+      </footer>
+    </dialog>
+  </body>
+</html>

@@ -1,0 +1,10 @@
+dist/
+/vendor/
+*.so
+*.dylib
+*.env
+*.log
+identity
+host.pub
+backend.json
+__pycache__/
