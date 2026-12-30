@@ -22,11 +22,13 @@ import (
 var museAdapter string
 
 var museName = regexp.MustCompile("^Muse-(0[1-9]|[1-9][0-9])$")
+var museRevision = regexp.MustCompile("^[a-f0-9]{16}$")
 var museDate = regexp.MustCompile("^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
 var errMuse = errors.New("Muse pool unavailable")
 
 // Keep the projection typed. No upstream messages, browser data or user-provided labels.
 type museRow struct {
+	Revision string   `json:"revision,omitempty"`
 	Label    string   `json:"label"`
 	State    string   `json:"state"`
 	Enabled  bool     `json:"enabled"`
@@ -55,7 +57,7 @@ func (p *musePool) valid() bool {
 	}
 	seen := map[string]bool{}
 	for _, a := range p.Accounts {
-		if !museName.MatchString(a.Label) || seen[a.Label] || a.Day < 0 || (a.Used != nil && (*a.Used < 0 || *a.Used > 100)) || (a.Reset != "" && !museDate.MatchString(a.Reset)) {
+		if (a.Revision != "" && !museRevision.MatchString(a.Revision)) || !museName.MatchString(a.Label) || seen[a.Label] || a.Day < 0 || (a.Used != nil && (*a.Used < 0 || *a.Used > 100)) || (a.Reset != "" && !museDate.MatchString(a.Reset)) {
 			return false
 		}
 		seen[a.Label] = true
@@ -127,7 +129,7 @@ func museSSHConfig(user string, host ssh.PublicKey, signer ssh.Signer) *ssh.Clie
 
 // In Docker only use a purpose-specific identity with a forced command on the pool host.
 // Pin the host key. No agent, shell, interactive session or port forwarding.
-func (m *museManager) restricted(ctx context.Context, action string) ([]byte, error) {
+func (m *museManager) connect(ctx context.Context) (*ssh.Client, error) {
 	identity, err := os.ReadFile(filepath.Join(m.dir, "identity"))
 	if err != nil {
 		return nil, errMuse
@@ -157,14 +159,23 @@ func (m *museManager) restricted(ctx context.Context, action string) ([]byte, er
 	if err != nil {
 		return nil, errMuse
 	}
-	defer func() { _ = conn.Close() }()
 	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
 	defer stop()
 	cc, ch, rq, err := ssh.NewClientConn(conn, addr, cfg)
 	if err != nil {
+		_ = conn.Close()
 		return nil, errMuse
 	}
-	client := ssh.NewClient(cc, ch, rq)
+	return ssh.NewClient(cc, ch, rq), nil
+}
+
+func (m *museManager) restricted(ctx context.Context, action string) ([]byte, error) {
+	client, err := m.connect(ctx)
+	if err != nil {
+		return nil, errMuse
+	}
+	stop := context.AfterFunc(ctx, func() { _ = client.Close() })
+	defer stop()
 	defer func() { _ = client.Close() }()
 	session, err := client.NewSession()
 	if err != nil {
@@ -187,7 +198,7 @@ func (m *museManager) handle(c *gin.Context) {
 	action := "list"
 	if c.Request.Method == http.MethodPost {
 		label, op := c.Param("label"), c.Param("op")
-		if !museName.MatchString(label) || (op != "quota" && op != "pause" && op != "resume") {
+		if !museName.MatchString(label) || (op != "quota" && op != "pause" && op != "resume" && op != "remove") {
 			c.AbortWithStatus(http.StatusBadRequest)
 			return
 		}
@@ -197,6 +208,18 @@ func (m *museManager) handle(c *gin.Context) {
 		}
 		defer m.edit.Unlock()
 		action = op + " " + label
+		if op == "remove" {
+			var confirm struct {
+				Label    string `json:"confirm"`
+				Revision string `json:"revision"`
+			}
+			c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 256)
+			if c.ContentType() != "application/json" || c.ShouldBindJSON(&confirm) != nil || confirm.Label != label || !museRevision.MatchString(confirm.Revision) {
+				c.AbortWithStatus(http.StatusBadRequest)
+				return
+			}
+			action += " " + confirm.Revision
+		}
 	}
 	raw, err := m.run(c.Request.Context(), action)
 	var pool musePool

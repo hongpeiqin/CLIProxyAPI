@@ -1,6 +1,7 @@
 """Fixed allow-list for the CPA console. Do not expose the upstream responses."""
 import datetime as dt
 import http.client
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -87,6 +88,12 @@ def group(accounts):
     return names
 
 
+def revision(record):
+    label = record['label']
+    value = (label, record['id'], record.get('created_at'), record.get('synced_at'))
+    return hashlib.sha256(json.dumps(value).encode()).hexdigest()[:16]
+
+
 def summarize(data,tasks,limit,now):
     busy={t.get('account') for t in tasks if t['status']=='processing'}
     rows=[]
@@ -105,7 +112,7 @@ def summarize(data,tasks,limit,now):
         elif until>now: state='cooling'
         elif a['id'] in busy: state='busy'
         else: state='ready'
-        rows.append(dict(label=label,state=state,enabled=enabled,verified=ok,
+        rows.append(dict(label=label,state=state,enabled=enabled,verified=ok,revision=revision(a),
                          day=count(a.get('video_24h_count')),
                          used=pct if type(pct) in (float,int) and 0<=pct<=100 else None,
                          checked=checked or None,reset=reset_day(q.get('weekly_reset'),checked),
@@ -118,12 +125,13 @@ def summarize(data,tasks,limit,now):
 def run(cmd):
     if not isinstance(cmd,str):
         raise ValueError()
-    if cmd!='list' and not re.fullmatch(r'(?:quota|pause|resume) Muse-(?:0[1-9]|[1-9][0-9])',cmd):
+    removal = re.fullmatch(r'remove (Muse-(?:0[1-9]|[1-9][0-9])) ([a-f0-9]{16})',cmd)
+    if cmd!='list' and not removal and not re.fullmatch(r'(?:quota|pause|resume) Muse-(?:0[1-9]|[1-9][0-9])',cmd):
         raise ValueError()
     data=api('GET','status')
     tasks=api('GET','tasks?limit=500')['tasks']
     if cmd!='list':
-        op,name=cmd.split()
+        op,name=cmd.split()[:2]
         records=group(data['accounts']).get(name,[])
         if len(records)!=1:
             raise ValueError()
@@ -133,9 +141,24 @@ def run(cmd):
             raise ValueError()
         if any(t.get('account')==aid and t.get('status')=='processing' for t in tasks):
             raise RuntimeError()
-        if op!='pause' and a.get('ok') is not True:
+        if op not in ('pause','remove') and a.get('ok') is not True:
             raise RuntimeError()
-        if op=='quota':
+        if op=='remove':
+            if not removal or revision(a)!=removal.group(2):
+                raise ValueError()
+            if a.get('enabled',True):
+                if api('PATCH','accounts/'+aid,dict(enabled=False)).get('enabled') is not False:
+                    raise RuntimeError()
+            # Stop allocation first, then recheck the same record and the task list.
+            current=group(api('GET','status')['accounts']).get(name,[])
+            if len(current)!=1 or current[0].get('enabled',True) or revision(current[0])!=removal.group(2):
+                raise RuntimeError()
+            if any(t.get('account')==aid and t.get('status')=='processing'
+                   for t in api('GET','tasks?limit=500')['tasks']):
+                raise RuntimeError()
+            if api('DELETE','accounts/'+aid).get('deleted') is not True:
+                raise RuntimeError()
+        elif op=='quota':
             if not a.get('enabled',True) or count(a.get('video_cooldown_until'))>time.time():
                 raise RuntimeError()
             api('POST','accounts/'+aid+'/quota')

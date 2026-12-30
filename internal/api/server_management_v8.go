@@ -20,7 +20,9 @@ func (s *Server) registerManagementV8Routes() {
 	v8.Use(s.managementAvailabilityMiddleware(), s.mgmt.Middleware(), func(c *gin.Context) {
 		c.Set(management.ConfigV8ContextKey, true)
 	})
-	museSettings().routes(v8)
+	pool := museSettings()
+	pool.routes(v8)
+	pool.portalRoutes(v8, s.engine, s.managementAvailabilityMiddleware())
 	v8.GET("/config", s.mgmt.ConfigV8)
 	v8.PUT("/config", s.mgmt.ConfigV8)
 	v8.PATCH("/config", s.mgmt.ConfigV8)

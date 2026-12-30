@@ -19,6 +19,10 @@ class Management(unittest.TestCase):
         if method=='GET':
             if path=='status':return self.data
             if path=='tasks?limit=500':return {'tasks':self.tasks}
+        if method=='DELETE' and path=='accounts/'+self.a['id']:
+            self.writes.append('remove')
+            self.data['accounts']=[]
+            return {'deleted':True}
         if method=='PATCH' and path=='accounts/'+self.a['id']:
             self.assertEqual(list(body),['enabled'])
             self.a.update(body)
@@ -46,6 +50,17 @@ class Management(unittest.TestCase):
         self.assertEqual(result['accounts'][0]['used'],0)
         self.a.pop('quota')
         self.assertIsNone(self.run_action('list')['accounts'][0]['used'])
+
+    def test_removal(self):
+        rev=api.revision(self.a)
+        with self.assertRaises(ValueError):self.run_action('remove Muse-01')
+        with self.assertRaises(ValueError):self.run_action('remove Muse-01 '+'0'*16)
+        self.tasks=[dict(status='processing',account=self.a['id'])]
+        with self.assertRaises(RuntimeError):self.run_action('remove Muse-01 '+rev)
+        self.assertFalse(self.writes)
+        self.tasks=[]
+        self.assertEqual(self.run_action('remove Muse-01 '+rev)['accounts'],[])
+        self.assertEqual(self.writes,['pause','remove'])
 
     def test_actions(self):
         self.assertEqual(self.run_action('pause Muse-01')['accounts'][0]['state'],'paused')

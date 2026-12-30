@@ -148,3 +148,85 @@ func TestMusePinNegotiation(t *testing.T) {
 		t.Fatal("host verification failure")
 	}
 }
+
+func TestMuseRemovalConfirmation(t *testing.T) {
+	calls := 0
+	r := museTestRouter(&museManager{mode: "restricted", run: func(_ context.Context, action string) ([]byte, error) {
+		calls++
+		if action != "remove Muse-23 0000000000000000" {
+			t.Error("unexpected action")
+		}
+		return []byte(poolFixture), nil
+	}})
+	for _, row := range []struct {
+		body   string
+		status int
+	}{
+		{"{}", 400},
+		{`{"confirm":"Muse-24","revision":"0000000000000000"}`, 400},
+		{`{"confirm":"Muse-23","revision":"0000000000000000"}`, 200},
+	} {
+		req := httptest.NewRequest("POST", "/v8/management/muse/accounts/Muse-23/remove", strings.NewReader(row.body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Test-Access", "granted")
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		if w.Code != row.status {
+			t.Errorf("bad confirmation response %d", w.Code)
+		}
+	}
+	if calls != 1 {
+		t.Error("unexpected number of removals")
+	}
+}
+
+func TestMusePortalGuard(t *testing.T) {
+	t.Setenv("CPA_MUSE_LOGIN", "1")
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "web"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "web", "index.html"), []byte("test"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	r := gin.New()
+	m := &museManager{mode: "restricted", dir: dir}
+	m.portalRoutes(r.Group("/v8/management"), r, func(c *gin.Context) { c.Next() })
+	post := httptest.NewRequest("POST", "http://pool/v8/management/muse/login", nil)
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, post)
+	if w.Code != 403 {
+		t.Fatal("missing origin accepted")
+	}
+	post.Header.Set("Origin", "http://pool")
+	w = httptest.NewRecorder()
+	r.ServeHTTP(w, post)
+	if w.Code != 200 || len(w.Result().Cookies()) != 1 {
+		t.Fatal("login window unavailable")
+	}
+	grant := w.Result().Cookies()[0]
+	if !grant.HttpOnly || grant.Path != "/muse-login/" || grant.SameSite != http.SameSiteStrictMode {
+		t.Error("incorrect cookie scope")
+	}
+	get := httptest.NewRequest("GET", "http://pool/muse-login/", nil)
+	w = httptest.NewRecorder()
+	r.ServeHTTP(w, get)
+	if w.Code != 401 {
+		t.Fatal("open login window")
+	}
+	get.AddCookie(grant)
+	w = httptest.NewRecorder()
+	r.ServeHTTP(w, get)
+	if w.Code != 200 || w.Body.String() != "test" {
+		t.Error("login page unavailable")
+	}
+	for _, path := range []string{"identity", "host.pub", "../identity", "api/test"} {
+		req := httptest.NewRequest("GET", "http://pool/muse-login/"+path, nil)
+		req.AddCookie(grant)
+		w = httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		if w.Code < 400 {
+			t.Fatal("unlisted asset served")
+		}
+	}
+}
