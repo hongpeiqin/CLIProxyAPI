@@ -20,6 +20,11 @@ auths
 logs
 conv
 config.yaml
+config.yaml.*
+.config-before-*.yaml
+.env
+.env.*
+docker-compose.override.yml
 
 # Development/editor
 bin

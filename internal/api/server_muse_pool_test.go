@@ -1,0 +1,119 @@
+package api
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/gin-gonic/gin"
+)
+
+const poolFixture = `{"asOf":20,"capacity":2,"running":1,"queued":8,"live":true,"internal":"unlisted","accounts":[{"label":"Muse-01","state":"ready","enabled":true,"verified":true,"day":1,"used":0,"reason":"other","internal":"unlisted"}]}`
+
+func museTestRouter(m *museManager) *gin.Engine {
+	r := gin.New()
+	g := r.Group("/v8/management")
+	g.Use(func(c *gin.Context) {
+		if c.GetHeader("X-Test-Access") != "granted" {
+			c.AbortWithStatus(http.StatusUnauthorized)
+		}
+	})
+	m.routes(g)
+	return r
+}
+
+func museRequest(r http.Handler, method, path string, permitted bool) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, "/v8/management/muse/accounts"+path, nil)
+	if permitted {
+		req.Header.Set("X-Test-Access", "granted")
+	}
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	return w
+}
+
+func TestMuseManagementAllowList(t *testing.T) {
+	calls := []string{}
+	m := &museManager{mode: "local", run: func(_ context.Context, action string) ([]byte, error) {
+		calls = append(calls, action)
+		return []byte(poolFixture), nil
+	}}
+	r := museTestRouter(m)
+	for _, tc := range []struct {
+		method, path string
+		allowed      bool
+		status       int
+		action       string
+	}{
+		{"GET", "", false, 401, ""},
+		{"POST", "/Muse-01/quota", false, 401, ""},
+		{"POST", "/Muse-00/pause", true, 400, ""},
+		{"POST", "/Muse-01%27/pause", true, 400, ""},
+		{"POST", "/Muse-01/delete", true, 400, ""},
+		{"POST", "/Muse-01/reset", true, 400, ""},
+		{"POST", "/Muse-01/resume", true, 200, "resume Muse-01"},
+		{"POST", "/Muse-99/pause", true, 200, "pause Muse-99"},
+		{"POST", "/Muse-08/quota", true, 200, "quota Muse-08"},
+		{"GET", "", true, 200, "list"},
+	} {
+		calls = nil
+		w := museRequest(r, tc.method, tc.path, tc.allowed)
+		if w.Code != tc.status || strings.Join(calls, ",") != tc.action {
+			t.Errorf("unexpected status or command for %s: %d", tc.path, w.Code)
+		}
+		if strings.Contains(w.Body.String(), "unlisted") || (w.Code == 200 && w.Header().Get("Cache-Control") != "no-store") {
+			t.Error("projection or cache violation")
+		}
+	}
+	m.edit.Lock()
+	defer m.edit.Unlock()
+	if w := museRequest(r, "POST", "/Muse-01/quota", true); w.Code != http.StatusConflict {
+		t.Error("concurrent changes must be rejected")
+	}
+}
+
+func TestMuseSnapshotAndDisable(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("CPA_MUSE_DIR", dir)
+	t.Setenv("CPA_MUSE_MODE", "snapshot")
+	for _, file := range []string{"snapshot.json", "management.html"} {
+		if err := os.WriteFile(filepath.Join(dir, file), []byte(poolFixture), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r := museTestRouter(museSettings())
+	if musePanelFile() != filepath.Join(dir, "management.html") {
+		t.Error("custom panel not selected")
+	}
+	if w := museRequest(r, "GET", "", true); w.Code != 200 || !strings.Contains(w.Body.String(), `"live":false`) {
+		t.Error("snapshot presented as live")
+	}
+	if w := museRequest(r, "POST", "/Muse-01/pause", true); w.Code != 409 {
+		t.Error("snapshot permits changes")
+	}
+	t.Setenv("CPA_MUSE_MODE", "")
+	if w := museRequest(museTestRouter(museSettings()), "GET", "", true); w.Code != 404 || musePanelFile() != "" {
+		t.Error("module off should restore the stock panel and routes")
+	}
+}
+
+func TestMuseBadResponse(t *testing.T) {
+	for _, input := range []string{
+		"internal",
+		strings.Replace(poolFixture, "Muse-01", "private", 1),
+		strings.Replace(poolFixture, "ready", "unknown", 1),
+		strings.Replace(poolFixture, `"used":0`, `"used":102`, 1),
+		strings.Replace(poolFixture, `"other"`, `"private"`, 1),
+		strings.Repeat("x", 129*1024),
+	} {
+		m := &museManager{mode: "local", run: func(context.Context, string) ([]byte, error) { return []byte(input), nil }}
+		w := museRequest(museTestRouter(m), "GET", "", true)
+		if w.Code != 502 || strings.Contains(w.Body.String(), "private") || strings.Contains(w.Body.String(), "internal") {
+			t.Error("malformed response exposed")
+		}
+	}
+}

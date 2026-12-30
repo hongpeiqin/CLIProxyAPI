@@ -69,3 +69,11 @@ docker-compose.override.yml
 
 # Local LLM Wiki vault
 .llm-wiki
+
+# Local deployments and generated data
+docker-compose.override.yml
+config.yaml.*
+.config-before-*.yaml
+.env.local
+muse-runtime/
+__pycache__/

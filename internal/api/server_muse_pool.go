@@ -1,0 +1,204 @@
+package api
+
+import (
+	"context"
+	_ "embed"
+	"errors"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+
+	"github.com/MoeForge/moego/json"
+	"github.com/MoeForge/moego/regexp"
+	"github.com/gin-gonic/gin"
+	"golang.org/x/crypto/ssh"
+)
+
+//go:embed muse_accounts.py
+var museAdapter string
+
+var museName = regexp.MustCompile("^Muse-(0[1-9]|[1-9][0-9])$")
+var museDate = regexp.MustCompile("^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
+var errMuse = errors.New("Muse pool unavailable")
+
+// Keep the projection typed. No upstream messages, browser data or user-provided labels.
+type museRow struct {
+	Label    string   `json:"label"`
+	State    string   `json:"state"`
+	Enabled  bool     `json:"enabled"`
+	Verified bool     `json:"verified"`
+	Day      int      `json:"day"`
+	Used     *float64 `json:"used"`
+	Checked  *int64   `json:"checked"`
+	Reset    string   `json:"reset"`
+	Until    *int64   `json:"until"`
+	Reason   string   `json:"reason"`
+}
+
+type musePool struct {
+	AsOf     int64     `json:"asOf"`
+	Capacity int       `json:"capacity"`
+	Running  int       `json:"running"`
+	Queued   int       `json:"queued"`
+	Timeout  int       `json:"timeout"`
+	Live     bool      `json:"live"`
+	Accounts []museRow `json:"accounts"`
+}
+
+func (p *musePool) valid() bool {
+	if p.AsOf <= 0 || p.Capacity < 0 || p.Running < 0 || p.Queued < 0 || p.Timeout < 0 || p.Accounts == nil || len(p.Accounts) > 99 {
+		return false
+	}
+	seen := map[string]bool{}
+	for _, a := range p.Accounts {
+		if !museName.MatchString(a.Label) || seen[a.Label] || a.Day < 0 || (a.Used != nil && (*a.Used < 0 || *a.Used > 100)) || (a.Reset != "" && !museDate.MatchString(a.Reset)) {
+			return false
+		}
+		seen[a.Label] = true
+		switch a.State {
+		case "ready", "busy", "paused", "cooling", "invalid", "duplicate", "pending":
+		default:
+			return false
+		}
+		switch a.Reason {
+		case "weekly", "quota", "region", "timeout", "other":
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+type museManager struct {
+	dir, mode string
+	run       func(context.Context, string) ([]byte, error)
+	edit      sync.Mutex
+}
+
+func museSettings() *museManager {
+	m := &museManager{dir: os.Getenv("CPA_MUSE_DIR"), mode: os.Getenv("CPA_MUSE_MODE")}
+	if !filepath.IsAbs(m.dir) {
+		return nil
+	}
+	switch m.mode {
+	case "snapshot":
+		m.run = func(_ context.Context, action string) ([]byte, error) {
+			if action != "list" {
+				return nil, errMuse
+			}
+			return os.ReadFile(filepath.Join(m.dir, "snapshot.json"))
+		}
+	case "local":
+		target := os.Getenv("CPA_MUSE_SSH_ALIAS")
+		if target == "" || strings.HasPrefix(target, "-") || strings.ContainsAny(target, " \t\n\r") {
+			return nil
+		}
+		m.run = func(ctx context.Context, action string) ([]byte, error) {
+			cmd := exec.CommandContext(ctx, "/usr/bin/ssh", "-T", "-oBatchMode=yes", "-oStrictHostKeyChecking=yes", "-oClearAllForwardings=yes", "-oForwardAgent=no", "-oConnectTimeout=7", target, "/usr/bin/python3 -I -B - '"+action+"'")
+			cmd.Stdin = strings.NewReader(museAdapter)
+			return cmd.Output()
+		}
+	case "restricted":
+		m.run = m.restricted
+	default:
+		return nil
+	}
+	return m
+}
+
+// In Docker only use a purpose-specific identity with a forced command on the pool host.
+// Pin the mini's host key. No agent, shell, interactive session or port forwarding.
+func (m *museManager) restricted(ctx context.Context, action string) ([]byte, error) {
+	identity, err := os.ReadFile(filepath.Join(m.dir, "identity"))
+	if err != nil {
+		return nil, errMuse
+	}
+	signer, err := ssh.ParsePrivateKey(identity)
+	if err != nil {
+		return nil, errMuse
+	}
+	raw, err := os.ReadFile(filepath.Join(m.dir, "host.pub"))
+	if err != nil {
+		return nil, errMuse
+	}
+	host, _, _, _, err := ssh.ParseAuthorizedKey(raw)
+	if err != nil {
+		return nil, errMuse
+	}
+	user := os.Getenv("CPA_MUSE_USER")
+	if user == "" {
+		return nil, errMuse
+	}
+	cfg := &ssh.ClientConfig{User: user, HostKeyCallback: ssh.FixedHostKey(host), Auth: []ssh.AuthMethod{ssh.PublicKeys(signer)}}
+	addr := os.Getenv("CPA_MUSE_ADDR")
+	if hostname, port, err := net.SplitHostPort(addr); err != nil || hostname == "" || port == "" {
+		return nil, errMuse
+	}
+	conn, err := (&net.Dialer{}).DialContext(ctx, "tcp", addr)
+	if err != nil {
+		return nil, errMuse
+	}
+	defer func() { _ = conn.Close() }()
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	defer stop()
+	cc, ch, rq, err := ssh.NewClientConn(conn, addr, cfg)
+	if err != nil {
+		return nil, errMuse
+	}
+	client := ssh.NewClient(cc, ch, rq)
+	defer func() { _ = client.Close() }()
+	session, err := client.NewSession()
+	if err != nil {
+		return nil, errMuse
+	}
+	defer func() { _ = session.Close() }()
+	return session.Output(action)
+}
+
+func (m *museManager) routes(v8 *gin.RouterGroup) {
+	if m == nil {
+		return
+	}
+	v8.GET("/muse/accounts", m.handle)
+	v8.POST("/muse/accounts/:label/:op", m.handle)
+}
+
+func (m *museManager) handle(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	action := "list"
+	if c.Request.Method == http.MethodPost {
+		label, op := c.Param("label"), c.Param("op")
+		if !museName.MatchString(label) || (op != "quota" && op != "pause" && op != "resume") {
+			c.AbortWithStatus(http.StatusBadRequest)
+			return
+		}
+		if m.mode == "snapshot" || !m.edit.TryLock() {
+			c.AbortWithStatus(http.StatusConflict)
+			return
+		}
+		defer m.edit.Unlock()
+		action = op + " " + label
+	}
+	raw, err := m.run(c.Request.Context(), action)
+	var pool musePool
+	if err != nil || len(raw) > 128*1024 || json.Unmarshal(raw, &pool) != nil || !pool.valid() {
+		c.AbortWithStatusJSON(http.StatusBadGateway, gin.H{"error": "Muse pool unavailable"})
+		return
+	}
+	pool.Live = m.mode != "snapshot"
+	c.JSON(http.StatusOK, pool)
+}
+
+func musePanelFile() string {
+	if m := museSettings(); m != nil {
+		file := filepath.Join(m.dir, "management.html")
+		if st, err := os.Stat(file); err == nil && st.Mode().IsRegular() {
+			return file
+		}
+	}
+	return ""
+}

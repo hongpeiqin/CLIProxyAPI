@@ -63,12 +63,19 @@ func (p *provider) Authenticate(_ context.Context, r *http.Request) (*sdkaccess.
 	authHeaderGoogle := r.Header.Get("X-Goog-Api-Key")
 	authHeaderAnthropic := r.Header.Get("X-Api-Key")
 	queryKey := ""
+	queryAPIKey := ""
+	queryAPIKeyCompact := ""
+	queryAPIKeyDashed := ""
 	queryAuthToken := ""
 	if r.URL != nil {
-		queryKey = r.URL.Query().Get("key")
-		queryAuthToken = r.URL.Query().Get("auth_token")
+		query := r.URL.Query()
+		queryKey = query.Get("key")
+		queryAPIKey = query.Get("api_key")
+		queryAPIKeyCompact = query.Get("apikey")
+		queryAPIKeyDashed = query.Get("api-key")
+		queryAuthToken = query.Get("auth_token")
 	}
-	if authHeader == "" && authHeaderGoogle == "" && authHeaderAnthropic == "" && queryKey == "" && queryAuthToken == "" {
+	if authHeader == "" && authHeaderGoogle == "" && authHeaderAnthropic == "" && queryKey == "" && queryAPIKey == "" && queryAPIKeyCompact == "" && queryAPIKeyDashed == "" && queryAuthToken == "" {
 		return nil, sdkaccess.NewNoCredentialsError()
 	}
 
@@ -82,6 +89,9 @@ func (p *provider) Authenticate(_ context.Context, r *http.Request) (*sdkaccess.
 		{authHeaderGoogle, "x-goog-api-key"},
 		{authHeaderAnthropic, "x-api-key"},
 		{queryKey, "query-key"},
+		{queryAPIKey, "query-api-key"},
+		{queryAPIKeyCompact, "query-apikey"},
+		{queryAPIKeyDashed, "query-api-key-dashed"},
 		{queryAuthToken, "query-auth-token"},
 	}
 
