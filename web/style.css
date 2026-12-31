@@ -76,8 +76,7 @@ small {
   margin-top: 4px;
   font-size: 12px;
 }
-button,
-input {
+button {
   font: inherit;
   border: 1px solid #d7deea;
   border-radius: 9px;
@@ -92,8 +91,7 @@ button {
 button:hover:not(:disabled) {
   background: #edf3fb;
 }
-button:focus-visible,
-input:focus {
+button:focus-visible {
   outline: 3px solid #96bdff;
   outline-offset: 2px;
 }
@@ -120,29 +118,8 @@ dialog {
   border: 1px solid var(--line);
   border-radius: 16px;
 }
-#gate {
-  max-width: 440px;
-  margin: clamp(30px, 10vh, 130px) auto 0;
-  padding: 30px;
-  box-shadow: 0 8px 30px #19376309;
-}
-#gate h2 {
-  font-size: 20px;
-}
 p {
   margin-top: 12px;
-}
-#gate p {
-  color: var(--muted);
-}
-form {
-  display: grid;
-  gap: 10px;
-  margin: 24px 0 16px;
-}
-input {
-  width: 100%;
-  min-width: 0;
 }
 #notice,
 #hint:not(:empty) {
@@ -320,9 +297,6 @@ footer {
   }
   #summary > div:nth-child(2) {
     border: 0;
-  }
-  #gate {
-    padding: 20px;
   }
   footer {
     gap: 5px;

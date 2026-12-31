@@ -28,7 +28,7 @@
           </div>
         </div>
         <div id="bar" hidden>
-          <button id="lock">锁定</button><button id="refresh">刷新列表</button
+          <button id="refresh">刷新列表</button
           ><button id="add" class="primary">＋ 添加账号</button>
         </div>
       </header>
@@ -36,23 +36,6 @@
       <section id="pending" role="status">
         <p id="progress">正在连接 CPA…</p>
         <button type="button" id="retry" hidden>重新连接</button>
-        <button type="button" id="legacy" hidden>使用旧版面板手动连接</button>
-      </section>
-      <section id="gate" hidden>
-        <h2>旧版面板手动连接</h2>
-        <p>使用这台 CPA 的管理凭据验证。只在当前页面使用，关闭后清除。</p>
-        <form id="access">
-          <label for="accessInput">CPA 管理凭据</label
-          ><input
-            id="accessInput"
-            type="password"
-            required
-            autocomplete="current-password"
-            maxlength="4096"
-            placeholder="与登录 CPA 时相同"
-          /><button id="unlock" class="primary">进入账号管理</button>
-        </form>
-        <p class="meta">Muse 专用账号请在进入后单独登录。</p>
       </section>
       <div id="console" hidden>
         <section id="summary"></section>

@@ -67,3 +67,19 @@ test("supports login display bytes, concurrent requests and session loss", async
     port2.close();
   }
 });
+
+import { readFileSync } from "node:fs";
+test("only the CPA session can open the account UI and every referenced control exists", () => {
+  const html = readFileSync(
+    new URL("../web/index.html", import.meta.url),
+    "utf8",
+  );
+  const app = readFileSync(new URL("../web/app.js", import.meta.url), "utf8");
+  assert.doesNotMatch(html, /<form|<input|手动连接/);
+  assert.doesNotMatch(app, /standalone\(|Authorization:|fetch\(/);
+  assert.match(app, /location\.replace\(panelPage\)/);
+  assert.match(app, /dataset\.panelHold/);
+  for (const [, id] of app.matchAll(/\$\("(\w+)"\)/g)) {
+    assert.ok(html.includes('id="' + id + '"'), id);
+  }
+});

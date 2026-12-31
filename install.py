@@ -13,7 +13,7 @@ import sys
 import tempfile
 
 HERE = Path(__file__).resolve().parent
-NAME = 'muse-pool-v1.1.0.so'
+NAME = 'muse-pool-v1.2.0.so'
 HOST = Path.home()/'.local/libexec/cpa-muse-pool'
 FILES = ('pool.py', 'portal_transport.py', 'login/server.py', 'login/mini.py',
          'login/room.py', 'login/login.cjs')

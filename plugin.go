@@ -18,7 +18,7 @@ import (
 )
 
 const (
-	version  = "1.1.0"
+	version  = "1.2.0"
 	rootAPI  = "/v0/management/plugins/muse-pool/"
 	resource = "/v0/resource/plugins/muse-pool/"
 )

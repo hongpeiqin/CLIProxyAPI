@@ -1,20 +1,17 @@
 import { acceptPanel, usePanel } from "./session.js";
 import { DisplayChannel } from "./channel.js";
 const $ = (id) => document.getElementById(id);
-const path = "/v0/management/plugins/muse-pool/";
 const fresh = () =>
   Array.from(crypto.getRandomValues(new Uint8Array(16)), (x) =>
     x.toString(16).padStart(2, "0"),
   ).join("");
 let client = fresh(),
-  access = "",
   session,
   fallback,
   pool,
   busy = false,
   active = "",
   timer,
-  idle,
   view,
   channel,
   revision = 0,
@@ -75,27 +72,14 @@ function report(text) {
   if ($("login").open) $("hint").textContent = text;
   else notice(text);
 }
-function touch() {
-  clearTimeout(idle);
-  if (access)
-    idle = setTimeout(
-      () => lock("页面闲置超过 30 分钟，请重新连接。"),
-      1800000,
-    );
-}
-for (const name of ["pointerdown", "keydown"])
-  document.addEventListener(name, touch, true);
 function lock(text = "") {
   clearTimeout(fallback);
-  const embedded = !!session;
   generation++;
   closeView();
   session?.close();
   session = null;
-  access = "";
   client = fresh();
   clearTimeout(timer);
-  clearTimeout(idle);
   pool = null;
   current = null;
   rooms = {};
@@ -105,44 +89,19 @@ function lock(text = "") {
   for (const id of ["login", "remove"]) $(id).close();
   for (const id of ["rows", "summary", "screen"]) $(id).replaceChildren();
   $("bar").hidden = $("console").hidden = true;
-  $("gate").hidden = embedded;
-  $("pending").hidden = !embedded;
-  if (embedded) {
-    $("progress").textContent = "请在 CPA 重新登录后打开 Muse。";
-    $("retry").hidden = false;
-    $("legacy").hidden = true;
-  }
-  $("accessInput").value = "";
-  $("unlock").disabled = false;
+  document.documentElement.dataset.panelHold = "false";
+  $("pending").hidden = false;
+  $("progress").textContent = "请在 CPA 重新登录后打开 Muse。";
+  $("retry").hidden = false;
   $("stamp").textContent = "CPA 管理插件";
   $("work").textContent = "";
   notice(text);
 }
 window.addEventListener("pagehide", () => lock());
-async function standalone(op, data, display) {
-  const raw = data instanceof Uint8Array;
-  const headers = {
-    "Content-Type": raw ? "application/octet-stream" : "application/json",
-    Authorization: "Bearer " + access,
-    "X-Muse-Window": client,
-  };
-  if (display) headers["X-Muse-View"] = display;
-  return fetch(path + op, {
-    method: "POST",
-    redirect: "error",
-    credentials: "omit",
-    cache: "no-store",
-    headers,
-    body: raw ? data : JSON.stringify(data),
-    signal: AbortSignal.timeout(op === "change" ? 119000 : 40000),
-  });
-}
 async function call(op, data = {}, display = "") {
-  if (!session && !access) throw Error("请先连接 CPA。");
+  if (!session) throw Error("请先连接 CPA。");
   const epoch = generation;
-  const res = session
-    ? await session.request(op, client, display, data)
-    : await standalone(op, data, display);
+  const res = await session.request(op, client, display, data);
   if (epoch !== generation) throw Error("页面已锁定。");
   if (res.status === 401) {
     lock("管理验证未通过，请检查后再试。");
@@ -177,6 +136,12 @@ function metric(k, v, s) {
   return box;
 }
 function render() {
+  // Native dialogs are also checked directly by the parent, including before a render.
+  document.documentElement.dataset.panelHold = String(
+    busy ||
+      Object.keys(rooms).some(openRoom) ||
+      Object.keys(jobs).some(pending),
+  );
   if (!pool) return;
   const accounts = pool.accounts;
   const eligible = accounts.filter(
@@ -302,7 +267,7 @@ async function status() {
 }
 function schedule() {
   clearTimeout(timer);
-  if ((!session && !access) || !pool) return;
+  if (!session || !pool) return;
   const verifying = Object.keys(jobs).some(pending);
   if (
     !verifying &&
@@ -346,8 +311,6 @@ async function refresh(withRooms = true) {
   }
   if (!pool) return;
   $("pending").hidden = true;
-  $("lock").hidden = !!session;
-  $("gate").hidden = true;
   $("console").hidden = $("bar").hidden = false;
 }
 async function operate(fn) {
@@ -355,7 +318,6 @@ async function operate(fn) {
   const epoch = generation;
   busy = true;
   clearTimeout(timer);
-  $("unlock").disabled = true;
   notice("");
   $("hint").textContent = "";
   for (const id of ["cancel", "confirm", "again", "home", "confirmRemove"])
@@ -368,7 +330,6 @@ async function operate(fn) {
   } finally {
     if (epoch === generation) {
       busy = false;
-      $("unlock").disabled = false;
       for (const id of ["cancel", "again", "home", "confirmRemove"])
         $(id).disabled = false;
       $("confirm").disabled = !view || !$("waiting").hidden;
@@ -519,47 +480,25 @@ function reconnect() {
   }
 }
 $("retry").onclick = reconnect;
-$("legacy").onclick = () => {
-  if (session) return;
-  $("pending").hidden = true;
-  $("gate").hidden = false;
-  $("accessInput").focus();
-};
 if (window.parent === window) {
   location.replace(panelPage);
 } else {
   fallback = setTimeout(() => {
-    if (session || access) return;
-    $("progress").textContent = "还没收到 CPA 登录状态。请刷新面板后重试。";
+    if (session) return;
+    $("progress").textContent =
+      "未连接到 CPA。请从配套的 CPA 面板打开 Muse 账号。";
     $("retry").textContent = "刷新 CPA";
     $("retry").hidden = false;
-    $("legacy").hidden = false;
   }, 3000);
   window.addEventListener("message", (event) => {
-    if (!acceptPanel(event, window) || session || access) return;
+    if (!acceptPanel(event, window) || session) return;
     clearTimeout(fallback);
-    $("accessInput").value = "";
-    $("gate").hidden = true;
-    $("legacy").hidden = true;
     $("pending").hidden = false;
     $("retry").textContent = "重新连接";
     session = usePanel(event.ports[0], () => lock("CPA 登录已失效。"));
     reconnect();
   });
 }
-$("access").onsubmit = (e) => {
-  e.preventDefault();
-  if (busy || session || $("gate").hidden) return;
-  access = $("accessInput").value.trim();
-  $("accessInput").value = "";
-  if (!access) {
-    notice("请填写 CPA 管理凭据。");
-    return;
-  }
-  touch();
-  operate(() => refresh());
-};
-$("lock").onclick = () => lock();
 $("refresh").onclick = () => operate(() => refresh());
 $("add").onclick = () => operate(() => begin());
 document.addEventListener("visibilitychange", () => {
