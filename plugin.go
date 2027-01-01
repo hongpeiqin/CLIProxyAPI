@@ -18,7 +18,7 @@ import (
 )
 
 const (
-	version  = "1.2.0"
+	version  = "1.2.1"
 	rootAPI  = "/v0/management/plugins/muse-pool/"
 	resource = "/v0/resource/plugins/muse-pool/"
 )
@@ -142,7 +142,7 @@ func serve(q request) response {
 		if name == "open" {
 			name = "index.html"
 		}
-		if !fs.ValidPath(name) || !strings.HasPrefix(name, "novnc/") && name != "index.html" && name != "app.js" && name != "session.js" && name != "channel.js" && name != "style.css" {
+		if !fs.ValidPath(name) || !strings.HasPrefix(name, "novnc/") && name != "index.html" && name != "app.js" && name != "session.js" && name != "channel.js" && name != "paste.js" && name != "style.css" {
 			return fail(404)
 		}
 		data, e := files.ReadFile("web/" + name)

@@ -1,5 +1,6 @@
 import { acceptPanel, usePanel } from "./session.js";
 import { DisplayChannel } from "./channel.js";
+import { bindRemotePaste } from "./paste.js";
 const $ = (id) => document.getElementById(id);
 const fresh = () =>
   Array.from(crypto.getRandomValues(new Uint8Array(16)), (x) =>
@@ -13,6 +14,7 @@ let client = fresh(),
   active = "",
   timer,
   view,
+  releasePaste,
   channel,
   revision = 0,
   current,
@@ -360,6 +362,8 @@ $("confirmRemove").onclick = () =>
   });
 function closeView() {
   revision++;
+  releasePaste?.();
+  releasePaste = null;
   if (view) {
     view.disconnect();
     view = null;
@@ -399,11 +403,23 @@ async function attach() {
   view.addEventListener("connect", () => {
     if (tick === revision) {
       cover("");
+      releasePaste = bindRemotePaste({
+        screen: $("screen"),
+        field: $("pasteTarget"),
+        status: $("pasteStatus"),
+        view,
+        ready: () =>
+          tick === revision && $("login").open && !$("confirm").disabled,
+      });
       view.focus();
     }
   });
   view.addEventListener("disconnect", () => {
-    if (tick === revision) cover("连接已断开，点「重新连接」恢复画面。");
+    if (tick === revision) {
+      releasePaste?.();
+      releasePaste = null;
+      cover("连接已断开，点「重新连接」恢复画面。");
+    }
   });
 }
 async function windowAction(op) {
@@ -505,25 +521,3 @@ document.addEventListener("visibilitychange", () => {
   if (!document.hidden && pool && !$("login").open && !$("remove").open)
     operate(() => refresh());
 });
-document.addEventListener(
-  "paste",
-  (e) => {
-    if (!view || !$("login").open || $("confirm").disabled) return;
-    const text = e.clipboardData?.getData("text/plain");
-    if (!text || text.length > 4096) return;
-    e.preventDefault();
-    const v = view;
-    v.clipboardPasteFrom(text);
-    setTimeout(() => {
-      if (v === view) {
-        v.sendKey(0xffe3, "ControlLeft", true);
-        v.sendKey(0x76, "KeyV");
-        v.sendKey(0xffe3, "ControlLeft", false);
-      }
-    }, 140);
-    setTimeout(() => {
-      if (v === view) v.clipboardPasteFrom("");
-    }, 1500);
-  },
-  true,
-);

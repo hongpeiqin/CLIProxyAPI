@@ -67,11 +67,27 @@
     <dialog id="login">
       <div class="sectionhead">
         <h2 id="loginName">登录专用账号</h2>
+        <div id="pasteTools">
+          <span id="pasteStatus" role="status"></span>
+          <textarea
+            id="pasteTarget"
+            rows="1"
+            placeholder="在这里粘贴到登录框"
+            aria-label="粘贴到远程登录框"
+            aria-describedby="pasteHelp"
+            spellcheck="false"
+            autocomplete="off"
+            autocorrect="off"
+            autocapitalize="off"
+            disabled
+          ></textarea>
+        </div>
         <button id="hide">收起</button>
       </div>
-      <p class="note">
-        请核对登录网址。只登录专用账号，看到 Muse
-        聊天页后点「确认授权」。窗口最多保留 20 分钟。
+      <p id="pasteHelp" class="note">
+        核对网址，点选远程输入框后按
+        ⌘V，也可在上方粘贴框中粘贴。仅限专用账号，看到 Muse
+        聊天页后点「确认授权」。窗口保留 20 分钟。
       </p>
       <div id="view">
         <div id="screen"></div>

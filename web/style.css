@@ -245,6 +245,41 @@ footer {
 #login .sectionhead {
   padding: 0;
 }
+#pasteTools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  margin-left: auto;
+  gap: 10px;
+}
+#pasteStatus {
+  color: #375270;
+  font-size: 13px;
+}
+#pasteStatus:empty {
+  display: none;
+}
+#pasteTarget {
+  resize: none;
+  overflow: hidden;
+  width: 188px;
+  max-width: 100%;
+  font: inherit;
+  padding: 8px 12px;
+  border-radius: 9px;
+  border: 1px solid #a3bfe9;
+  background: #f4f8ff;
+  color: var(--blue);
+}
+#pasteTarget::placeholder {
+  color: #2c55a0;
+}
+#pasteTarget:focus {
+  outline: 3px solid #96bdff;
+}
+#pasteTarget:disabled {
+  opacity: 0.5;
+}
 #view {
   background: #edf3fb;
   position: relative;
@@ -281,6 +316,14 @@ footer {
   }
 }
 @media (max-width: 690px) {
+  #pasteTools {
+    order: 1;
+    margin: 0;
+    width: 100%;
+  }
+  #pasteTarget {
+    order: -1;
+  }
   article,
   #summary {
     grid-template-columns: 1fr 1fr;
